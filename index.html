@@ -1836,6 +1836,41 @@
       font-family: var(--font-body);
     }
 
+    /* ── Hero interaction layers ── */
+    .hero-left { position: relative; }
+    .hero-text-glow {
+      position: absolute; inset: -100px;
+      pointer-events: none; z-index: 0;
+      border-radius: 50%; transition: none;
+    }
+    .hero-left > * { position: relative; z-index: 1; }
+
+    /* Scroll state: engaged (10–60% scroll) */
+    .hero--engaged .arc-reactor {
+      animation: reactor-breathe 1.6s ease-in-out infinite !important;
+    }
+    .hero--engaged .arc-reactor::before {
+      background: radial-gradient(circle, rgba(196,130,58,0.36) 0%, transparent 60%);
+    }
+    .hero--engaged .hero-name {
+      text-shadow: 0 0 60px rgba(196,130,58,0.25);
+    }
+
+    /* Scroll state: leaving (>60% scroll) */
+    .hero--leaving .hero-left { opacity: 0.75; transition: opacity 0.5s ease; }
+    .hero--leaving .hero-right { opacity: 0.85; transition: opacity 0.5s ease; }
+
+    /* Card 3D tilt — applied via JS */
+    .feat-card, .stat-card, .de-strip-cell, .hiw-step, .sec-pillar {
+      transform-style: preserve-3d;
+      will-change: transform;
+    }
+
+    /* Subtle section glow on reveal */
+    .reveal.in .label {
+      text-shadow: 0 0 30px rgba(77,240,216,0.4);
+    }
+
     /* Tablet: mkt layout adjustments */
     @media (max-width: 1024px) {
       .mkt-section { padding-left: 24px; padding-right: 24px; }
@@ -1870,6 +1905,7 @@
 <main>
 <section class="hero" style="position:relative;z-index:1;">
   <div class="hero-left">
+    <div class="hero-text-glow" aria-hidden="true"></div>
     <div class="hero-name">HYRO</div>
     <h1 class="hero-h1">Africa's Digital<br/>Asset Exchange.</h1>
     <p class="hero-sub">Ghana's first SEC sandbox-approved digital asset platform. Trade and grow.</p>
@@ -2436,6 +2472,13 @@
 </footer>
 
 <script>
+  // Global smooth mouse (-1..1 relative to viewport center)
+  let gMX = 0, gMY = 0, gTX = 0, gTY = 0;
+  window.addEventListener('mousemove', e => {
+    gTX = (e.clientX / window.innerWidth  - 0.5) * 2;
+    gTY = (e.clientY / window.innerHeight - 0.5) * 2;
+  });
+
   // ── Stars ──
   const canvas = document.getElementById('stars-canvas');
   const ctx = canvas.getContext('2d');
@@ -2452,9 +2495,13 @@
   let f=0;
   (function draw(){
     ctx.clearRect(0,0,W,H); f++;
+    // Lerp global mouse for smooth star drift
+    gMX += (gTX - gMX) * 0.04;
+    gMY += (gTY - gMY) * 0.04;
+    const sdx = gMX * 10, sdy = gMY * 6;
     stars.forEach(s=>{
       const a = s.a*(0.65+0.35*Math.sin(f*s.ts+s.to));
-      ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,Math.PI*2);
+      ctx.beginPath(); ctx.arc(s.x + sdx, s.y + sdy, s.r,0,Math.PI*2);
       ctx.fillStyle=`rgba(255,255,255,${a})`; ctx.fill();
     });
     requestAnimationFrame(draw);
@@ -2560,6 +2607,103 @@
     // Auto-loop every 3.5 seconds
     setTimeout(runSwap, 1500);
     setInterval(runSwap, 3500);
+  })();
+
+  // ── Hero: Cursor Parallax + Scroll States ──
+  (function() {
+    const hero      = document.querySelector('.hero');
+    if (!hero) return;
+    const heroLeft  = hero.querySelector('.hero-left');
+    const heroRight = hero.querySelector('.hero-right');
+    const arcR      = hero.querySelector('.arc-reactor');
+    const heroGlow  = hero.querySelector('.hero-text-glow');
+    const blob1     = document.querySelector('.blob-1');
+    const blob2     = document.querySelector('.blob-2');
+
+    let cx = 0, cy = 0;  // smoothed cursor
+    let scrollY = 0;
+    let scrollState = '';
+
+    function lp(a, b, t) { return a + (b - a) * t; }
+
+    window.addEventListener('scroll', () => { scrollY = window.scrollY; }, { passive: true });
+
+    // Scroll state machine
+    function checkState() {
+      const p = scrollY / (hero.offsetHeight || 800);
+      const next = p < 0.06 ? '' : p < 0.60 ? 'engaged' : 'leaving';
+      if (next === scrollState) return;
+      scrollState = next;
+      hero.classList.toggle('hero--engaged', next === 'engaged');
+      hero.classList.toggle('hero--leaving',  next === 'leaving');
+    }
+    window.addEventListener('scroll', checkState, { passive: true });
+
+    // Parallax animation tick
+    function tick() {
+      if (window.innerWidth < 768) { requestAnimationFrame(tick); return; }
+
+      cx = lp(cx, gTX, 0.058);
+      cy = lp(cy, gTY, 0.058);
+
+      const heroBase = hero.getBoundingClientRect().top;
+      if (heroBase < -200) { requestAnimationFrame(tick); return; }
+
+      const sy = scrollY;
+
+      // Text: moves counter to cursor (feels anchored), rises slower on scroll
+      if (heroLeft)  heroLeft.style.transform  = `translate(${cx * -14}px, ${cy * -9 + sy * -0.18}px)`;
+
+      // Spline: moves with cursor (deeper layer), rises faster on scroll
+      if (heroRight) heroRight.style.transform = `translate(${cx * 20}px, ${cy * 13 + sy * -0.30}px)`;
+
+      // Arc reactor: furthest parallax (floats independently)
+      if (arcR) arcR.style.transform = `translate(calc(-50% + ${cx * 32}px), calc(-50% + ${cy * 24}px))`;
+
+      // Ambient blobs drift with cursor
+      if (blob1) blob1.style.transform = `translate(${cx * 38}px, ${cy * 26}px)`;
+      if (blob2) blob2.style.transform = `translate(${cx * -24}px, ${cy * -17}px)`;
+
+      // Text glow follows cursor position
+      if (heroGlow) {
+        const gx = (cx * 0.5 + 0.5) * 100;
+        const gy = (cy * 0.5 + 0.5) * 100;
+        heroGlow.style.background = `radial-gradient(ellipse 500px 400px at ${gx}% ${gy}%, rgba(196,130,58,0.11) 0%, transparent 70%)`;
+      }
+
+      requestAnimationFrame(tick);
+    }
+    tick();
+  })();
+
+  // ── Card 3D Tilt Physics ──
+  (function() {
+    function lp(a, b, t) { return a + (b - a) * t; }
+
+    document.querySelectorAll('.feat-card, .stat-card, .de-strip-cell, .hiw-step, .sec-pillar').forEach(card => {
+      let tx = 0, ty = 0, tgt_x = 0, tgt_y = 0;
+      let hovered = false, raf = null;
+
+      card.addEventListener('mouseenter', () => { hovered = true; if (!raf) loop(); });
+      card.addEventListener('mouseleave', () => { hovered = false; tgt_x = 0; tgt_y = 0; });
+      card.addEventListener('mousemove', e => {
+        const r = card.getBoundingClientRect();
+        const nx = ((e.clientX - r.left) / r.width  - 0.5) * 2;
+        const ny = ((e.clientY - r.top)  / r.height - 0.5) * 2;
+        tgt_x = ny * -5;   // rotateX: tilt toward cursor
+        tgt_y = nx *  7;   // rotateY: tilt left/right
+      });
+
+      function loop() {
+        tx = lp(tx, tgt_x, 0.10);
+        ty = lp(ty, tgt_y, 0.10);
+        const lift = (hovered && (Math.abs(tgt_x) > 0.1 || Math.abs(tgt_y) > 0.1)) ? -5 : 0;
+        card.style.transform = `perspective(900px) rotateX(${tx.toFixed(3)}deg) rotateY(${ty.toFixed(3)}deg) translateY(${lift}px)`;
+        const done = !hovered && Math.abs(tx) < 0.03 && Math.abs(ty) < 0.03;
+        if (done) { card.style.transform = ''; raf = null; }
+        else raf = requestAnimationFrame(loop);
+      }
+    });
   })();
 </script>
 
